@@ -1,7 +1,8 @@
 import pygame
 import sys
 import random 
-import math 
+import math
+from array import array
 
 # --- 1. Initialization: START ---
 pygame.init()
@@ -10,7 +11,11 @@ pygame.init()
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
 SCREEN_SIZE = (SCREEN_WIDTH, SCREEN_HEIGHT)
-screen = pygame.display.set_caption("Mars Invaders - Final Build")
+pygame.display.set_caption("Mars Invaders - Final Build")
+
+# Enemy fire rate ramps up by 10% every 10 seconds of play
+ENEMY_FIRE_RAMP_INTERVAL = 10000 # milliseconds
+ENEMY_FIRE_RAMP_MULTIPLIER = 1.1
 
 # Colors
 BLACK = (0, 0, 0)
@@ -30,6 +35,45 @@ MARS_BACKGROUND = (100, 50, 30) # Mars Atmosphere Color
 # Initialize font and clock globally for the module scope
 font = pygame.font.Font(None, 36)
 clock = pygame.time.Clock()
+
+
+def create_shoot_sound():
+    """Builds a short, soft descending blip in memory. Returns None if audio is unavailable."""
+    try:
+        mixer_state = pygame.mixer.get_init()
+        if not mixer_state:
+            return None
+        sample_rate, sample_format, channels = mixer_state
+        if sample_format != -16:
+            return None
+
+        duration = 0.085  # Short enough to repeat cleanly at the fire cooldown
+        num_frames = int(sample_rate * duration)
+        samples = array('h')
+        phase = 0.0
+
+        for i in range(num_frames):
+            progress = i / num_frames
+            # Gentle downward glide from 660 Hz to 390 Hz
+            frequency = 660.0 - 270.0 * progress
+            phase += 2 * math.pi * frequency / sample_rate
+
+            attack = min(1.0, i / (sample_rate * 0.004))  # 4ms fade-in avoids clicks
+            decay = (1.0 - progress) ** 2.2
+            wave_sample = (math.sin(phase) + 0.15 * math.sin(2 * phase)) / 1.15
+            value = int(max(-1.0, min(1.0, wave_sample * attack * decay)) * 32767 * 0.35)
+
+            for _ in range(channels):
+                samples.append(value)
+
+        sound = pygame.mixer.Sound(buffer=samples.tobytes())
+        sound.set_volume(0.35)
+        return sound
+    except pygame.error:
+        return None
+
+
+SHOOT_SOUND = create_shoot_sound()
 
 # --- Helper Function for Drawing ---
 def get_rect_for_object(center_x, center_y, size):
@@ -87,8 +131,10 @@ class Game:
         self.enemy_bullets = [] 
         self.last_shot_time = pygame.time.get_ticks()
         self.last_enemy_shot_time = pygame.time.get_ticks()
-        self.bullet_cooldown = 300 # Cooldown to slow the player down
+        self.bullet_cooldown = 400 # Cooldown in ms between auto-fire shots
+        self.shoot_sound = SHOOT_SOUND
         self.enemy_shoot_cooldown = random.randint(500, 1500)
+        self.enemy_fire_ramp_start = pygame.time.get_ticks()
 
         # --- Game State ---
         self.score = 0
@@ -120,6 +166,8 @@ class Game:
         self.enemy_bullets = [] 
         self.last_shot_time = pygame.time.get_ticks()
         self.last_enemy_shot_time = pygame.time.get_ticks()
+        self.enemy_shoot_cooldown = random.randint(500, 1500)
+        self.enemy_fire_ramp_start = pygame.time.get_ticks()
         self.initialize_wave(1)
         self.initialize_barriers()
 
@@ -140,7 +188,7 @@ class Game:
                 x = 50 + col * (self.enemy_size + 20)
                 y = 50 + row * (self.enemy_size + 20)
                 
-                # LOGIC UPDATE: The last row (row 3) now takes 2 hits.
+                # LOGIC UPDATE: The front row (row 3) takes 2 hits.
                 enemy_health = 2 if row == self.num_rows - 1 else 1
                 self.enemies.append({
                     'x': x, 
@@ -154,6 +202,9 @@ class Game:
         # Reset direction and state flags
         self.enemy_direction = 1 
         self.enemy_move_down = False 
+
+        # Each new wave starts the enemy fire-rate ramp over
+        self.enemy_fire_ramp_start = pygame.time.get_ticks()
 
     def initialize_barriers(self):
         """Places three chunk grids, evenly spaced, just above the player."""
@@ -182,25 +233,27 @@ class Game:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return False # Signal to quit
-            
-            # Player Firing Logic (Triggered by Spacebar press)
-            if event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_SPACE:
-                    current_time = pygame.time.get_ticks()
-                    if current_time - self.last_shot_time > self.bullet_cooldown:
-                        # Create a new bullet object (Projectile)
-                        # Player bullet speed is 5 (50% reduction)
-                        new_bullet = {'x': self.player_x + self.player_size/2, 'y': self.player_y - 20, 'speed': 5}
-                        self.bullets.append(new_bullet)
-                        self.last_shot_time = current_time
+
+        # Player Firing Logic (Automatic while Spacebar is held)
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_SPACE]:
+            current_time = pygame.time.get_ticks()
+            if current_time - self.last_shot_time > self.bullet_cooldown:
+                # Create a new bullet object (Projectile)
+                # Player bullet speed is 5
+                new_bullet = {'x': self.player_x + self.player_size/2, 'y': self.player_y - 20, 'speed': 5}
+                self.bullets.append(new_bullet)
+                self.last_shot_time = current_time
+                if self.shoot_sound is not None:
+                    self.shoot_sound.play()
         return True # Signal to continue running
 
     def update_player_movement(self):
         """Calculates new player position based on key presses."""
         keys = pygame.key.get_pressed()
-        if keys[pygame.K_LEFT]:
+        if keys[pygame.K_a]:
             self.player_x -= self.player_speed
-        if keys[pygame.K_RIGHT]:
+        if keys[pygame.K_d]:
             self.player_x += self.player_speed
         
         # Boundary Checking
@@ -225,6 +278,7 @@ class Game:
                     
         # 2. Check the overall status of the formation (The Trigger)
         needs_to_move_down = False
+        self.enemy_move_down = False  # True only on frames where the formation drops
         
         # Check if the formation hit the left or right edge of the screen
         if self.enemy_direction == 1 and max_x >= SCREEN_WIDTH - 20:
@@ -237,7 +291,7 @@ class Game:
             self.enemy_direction *= -1 # Reverse direction
             self.enemy_move_down = True 
             
-            # Update every enemy's Y position and reset the horizontal movement state
+            # Drop the whole formation down one step
             for enemy in self.enemies:
                 if enemy['active']:
                     enemy['y'] += self.enemy_speed_y # Drop them down
@@ -246,25 +300,25 @@ class Game:
         for enemy in self.enemies:
             if enemy['active']:
                 enemy['x'] += self.enemy_direction * self.enemy_speed_x
-                
-                self.enemy_move_down = False 
+
+    def get_enemy_fire_cooldown(self, current_time):
+        """Returns the enemy fire interval; 10% faster every 10 seconds of play."""
+        ramp_steps = (current_time - self.enemy_fire_ramp_start) // ENEMY_FIRE_RAMP_INTERVAL
+        return self.enemy_shoot_cooldown / (ENEMY_FIRE_RAMP_MULTIPLIER ** ramp_steps)
 
     def update_projectiles_and_enemy_firing(self):
         """Handles projectile movement and controls random enemy firing."""
         
-        # 5a. Update Player Projectiles (Movement)
-        for bullet in self.bullets:
-            bullet['y'] -= bullet['speed']
-            
-        # 5b. Update Enemy Projectiles (Movement)
+        # 5a. Spawn Enemy Projectiles
         current_time = pygame.time.get_ticks()
-        if current_time - self.last_enemy_shot_time > self.enemy_shoot_cooldown:
+        if current_time - self.last_enemy_shot_time > self.get_enemy_fire_cooldown(current_time):
             active_enemies = [e for e in self.enemies if e['active']]
             if active_enemies:
                 random_enemy = random.choice(active_enemies)
                 new_bullet = {'x': random_enemy['x'] + self.enemy_size/2, 'y': random_enemy['y'] + self.enemy_size, 'speed': 8}
                 self.enemy_bullets.append(new_bullet)
                 self.last_enemy_shot_time = current_time
+                self.enemy_shoot_cooldown = random.randint(500, 1500)
             
         # Move all active projectiles
         for bullet in self.bullets:
@@ -299,11 +353,13 @@ class Game:
                     enemy_rect = pygame.Rect(enemy['x'] - self.enemy_size/2, enemy['y'] - self.enemy_size/2, self.enemy_size, self.enemy_size)
                     
                     if player_bullet_rect.colliderect(enemy_rect):
-                        # Collision detected! Mark for removal/deactivation.
+                        # Collision detected! Remove the bullet and damage the enemy.
                         bullets_to_remove.add(i)
-                        enemies_to_deactivate.add(j)
-                        # Reward score for hitting the enemy
-                        self.score += 10 
+                        enemy['health'] -= 1
+                        if enemy['health'] <= 0:
+                            enemies_to_deactivate.add(j)
+                            # Reward score for destroying the enemy
+                            self.score += 10
                         break
 
         # --- 3. Enemy Bullet vs. Player Collision ---
@@ -386,31 +442,6 @@ class Game:
             
             # Reset the formation and increase difficulty
             self.initialize_wave(self.wave_count)
-
-
-# --- Game Over Screen Logic ---
-def draw_game_over_screen(screen, final_score, final_wave):
-    """Displays a final, static screen after the game loop ends."""
-    # Draw a semi-transparent black overlay
-    overlay = pygame.Surface(SCREEN_SIZE)
-    overlay.set_alpha(150) # Transparency value (out of 255)
-    overlay.fill((0, 0, 0))
-    pygame.draw.rect(screen, overlay, pygame.Rect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT))
-
-    # Draw the final message
-    game_over_text = font.render("GAME OVER! Press any key to quit.", True, (255, 255, 255))
-    text_rect = pygame.Rect(SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2, 300, 50)
-    pygame.draw.rect(screen, (0, 0, 0), text_rect) # Background box for readability
-    screen.blit(game_over_text, (SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2))
-
-    # Redraw final score data on top of the overlay
-    final_score_text = font.render(f'FINAL SCORE: {final_score} | WAVES: {final_wave}', True, (255, 255, 255))
-    screen.blit(final_score_text, (SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2 + 50))
-    
-    pygame.display.flip()
-    
-    # Wait for user input before quitting
-    pygame.time.wait(2000) # Wait 2 seconds before quitting
 
 
 def run_game():
@@ -534,7 +565,7 @@ def run_game():
             screen.blit(final_score_text, (SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2 + 20))
 
             # Prompt user for action
-            action_prompt = font.render("Press [R] to Restart or [Q] to Quit:", True, (255, 255, 0))
+            action_prompt = font.render("Press [R] to Restart or [Esc] to Quit:", True, (255, 255, 0))
             screen.blit(action_prompt, (SCREEN_WIDTH//2 - 150, SCREEN_HEIGHT//2 + 70))
 
             pygame.display.flip()
@@ -547,7 +578,7 @@ def run_game():
                         game.reset_state()
                         # Health is restored, so the game-over loop ends and the outer loop plays again.
                         break 
-                    elif event.key == pygame.K_q or event.key == pygame.K_ESCAPE: # Quit
+                    elif event.key == pygame.K_ESCAPE: # Quit
                         print("\n\n--- Quitting Game ---")
                         running = False
                         break

@@ -1,70 +1,62 @@
-# Mars Invaders - Game Design Document (GDD)
+# Mars Invaders
 
-**Version:** 1.0 (Final Polish)
-**Date:** 2026-12-23
-**Author:** AI Agent / Seeker Collaboration
-**Project Status:** Complete (Mini-Game Prototype)
+A classic fixed-screen arcade shooter built with Python and Pygame. Pilot a lone defender against waves of alien bug formations descending on a dusty Mars outpost — survive as long as you can and rack up the highest score.
 
----
+## ✨ Features
 
-## 🕹️ 1. Game Overview
-**Concept:** A fixed-screen, side-scrolling shooter where the player (the laser cannon) defends Earth from an advancing, wave-based enemy formation (the invaders).
-**Objective:** Survive as many waves as possible and achieve the highest score.
-**Core Loop:** Check Input $\rightarrow$ Update State $\rightarrow$ Check Collisions $\rightarrow$ Draw Screen.
+- **Wave-based enemy formations** — 4×10 grids of color-coded bug enemies that march side to side and drop toward the player.
+- **Tougher front row** — enemies in the bottom row take two hits to destroy; all others fall in one.
+- **Auto-firing cannon** — hold Space to fire continuously at a steady 400ms cadence, with a soft synthesized shooting sound.
+- **Enemy fire-rate ramp** — enemies fire randomly from active units, and their firing speed increases by 10% every 10 seconds within a wave (resetting when a new wave begins).
+- **Destructible cover** — three chunk-based bunkers absorb enemy fire and persist their damage across waves.
+- **Progressive difficulty** — each wave brings a faster formation; clearing a wave restores 1 HP.
+- **Full game loop** — health, scoring, wave progression, Game Over screen, and clean restart/quit options.
 
-## 🧱 2. Technical Architecture (The Code Blueprint)
-**Language:** Python
-**Library:** Pygame
-**Design Pattern:** Object-Oriented (Implemented via Python Dictionaries/Lists)
-**Key Concept:** State Management (The variables that track the current status of the game, like `player_health`, `wave_count`, `enemy_direction`).
+## 🕹️ Controls
 
-**Crucial Structural Note (Scope Management):**
-Due to the complexity of modifying global variables (`player_health`, `score`, `enemies`, etc.) across multiple functions (like collision checks and wave resets), we must use the `global` keyword at the top of the script to explicitly tell Python that these variables are shared state.
+| Action | Key |
+| :--- | :--- |
+| Move left | `A` |
+| Move right | `D` |
+| Fire (hold) | `Space` |
+| Restart (Game Over) | `R` |
+| Quit (Game Over) | `Esc` |
 
----
+## 🚀 Getting Started
 
-## 📐 3. Core Components & Mechanics
+**Requirements:** Python 3 and Pygame.
 
-### A. Player (The Cannon)
-*   **Movement:** Constrained to the X-axis (left/right).
-*   **Drawing:** Uses a diamond polygon shape defined by its center coordinates.
-*   **Input:** Uses `pygame.key.get_pressed()` to check for *continuous* input, allowing smooth movement.
-*   **Action:** Fires projectiles on a timed cooldown (`bullet_cooldown`).
+```bash
+pip install pygame
+python mars_invaders.py
+```
 
-### B. Enemy Formation (The Invaders)
-*   **Structure:** Managed as a list of dictionaries, where each dictionary holds the enemy's unique state (`x`, `y`, `active`, `row`, `col`).
-*   **Movement (The Logic):**
-    1.  **Boundary Check:** The formation checks the `min_x` and `max_x` of all active enemies against the screen edges.
-    2.  **State Change:** If the edge is hit, the `enemy_direction` is flipped, and the `enemy_move_down` flag is set.
-    3.  **Execution:** The formation then drops vertically and immediately starts moving in the new horizontal direction.
-*   **Difficulty:** Speed variables (`enemy_speed_x`, `enemy_speed_y`) scale up based on the current wave number (`wave_count`), increasing difficulty.
+Run the command from inside the `mars_invaders` folder. The game uses no external assets — graphics are drawn with Pygame primitives and the shooting sound is synthesized at startup.
 
-### C. Projectiles (The Action)
-*   **Player Bullets:** Move upwards, constrained by the player's current location.
-*   **Enemy Bullets:** Move downwards, spawned randomly from any active enemy.
-*   **Movement:** All projectiles are moved based on their stored `speed` variable each frame.
-*   **Cleanup:** At the end of the loop, any projectile that moves off-screen is filtered out of its respective list.
+## 🎮 How to Play
 
-### D. Collision Resolution (The Physics)
-*   **Method:** We use `pygame.Rect.colliderect()`—checking the bounding boxes of the objects.
-*   **Player Bullet vs Enemy:** If a hit occurs, the enemy is marked `'active': False` (deactivating it) and the bullet is removed.
-*   **Enemy Bullet vs Player:** If a hit occurs, the `global player_health` is decremented, and the enemy bullet is marked for removal.
+- Destroy every enemy in the formation to clear the wave. Enemies in the front row need two hits.
+- Each destroyed enemy awards **10 points**; damaging a two-hit enemy without destroying it awards nothing.
+- You start with **3 HP**. Enemy bullets that reach you cost 1 HP; barriers block shots but lose a chunk with every hit.
+- Clearing a wave restores 1 HP (up to 3), speeds up the enemy formation, and resets the enemy fire-rate ramp.
+- When your HP reaches 0, the Game Over screen shows your final score and wave reached.
 
----
+## 📂 Project Structure
 
-## 📈 4. Game Flow: The Progression
+```
+mars_invaders/
+├── mars_invaders.py   # Game source (single-file Pygame implementation)
+├── Game_Manual.md     # Detailed mechanics and rules reference
+└── README.md          # Project overview (this file)
+```
 
-1.  **Start:** `wave_count` is 1. `initialize_wave(1)` runs, setting initial positions and speeds.
-2.  **Win Condition:** When `all(not e['active'] for e in enemies)` is true, the game enters the Wave Management sequence.
-    *   The score increases, the wave count increases.
-    *   `initialize_wave(wave_count)` is called again, resetting the entire field and increasing difficulty.
-3.  **Lose Condition:** The game ends if `player_health <= 0` or a collision happens that sets `player_hit = True`.
+## 📖 Documentation
 
----
+See [Game_Manual.md](Game_Manual.md) for the full breakdown of mechanics, scoring, barrier behavior, and game flow.
 
-## 🚀 Future Expansion Roadmap (V2.0)
+## 🗺️ Possible Future Additions
 
-1.  **Enemy Types:** Implement different enemy types (e.g., Crab, Squid) with unique movement patterns or firing rates.
-2.  **Power-Ups:** Add randomized, temporary power-ups (e.g., Triple Shot, Shield) that modify the player's stats or projectile behavior.
-3.  **Level Design:** Introduce structural elements like "shields" or "barriers" that the player must shoot to clear the path (returning to the original concept).
-4.  **Audio:** Integrating background music and sound effects to greatly enhance immersion.
+- Additional enemy types with unique movement or firing patterns
+- More sound effects (enemy shots, hits, explosions) and background music
+- Power-ups and alternate weapons
+- Persistent high-score tracking
